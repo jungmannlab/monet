@@ -115,6 +115,37 @@ class TestAnalysis(unittest.TestCase):
         self.att.load_model(model)
         self.assertEqual(self.att.curr_params, model)
 
+    def test_02b_Sin_inverse_downward_flank(self):
+        # A calibration whose operating range covers only a *downward* flank
+        # (power decreasing with increasing angle) must still invert to an
+        # in-range angle. Previously arcsin only yielded the rising flank and
+        # the +-90 wrapping returned an out-of-range angle one period away.
+        bkg, amp, phi = 0.0, 1.0, 0.0
+        mini, maxi = 22.5, 67.5  # sin^2(2*alpha) decreases over this range
+        x = np.arange(mini, maxi + 1e-9, 1.0)
+        y = self.att._model_function(x, bkg, amp, phi)
+        self.assertTrue(np.all(np.diff(y) < 0))  # strictly decreasing
+
+        for target in (0.05, 0.25, 0.5, 0.75, 0.95):
+            ang = self.att._model_function_inv(
+                target, bkg, amp, phi, mini=mini, maxi=maxi
+            )
+            self.assertGreaterEqual(ang, mini - 1e-6)
+            self.assertLessEqual(ang, maxi + 1e-6)
+            self.assertAlmostEqual(
+                self.att._model_function(ang, bkg, amp, phi), target, places=6
+            )
+
+        # array path inverts to in-range, correct angles too
+        targets = np.array([0.1, 0.4, 0.6, 0.9])
+        angs = self.att._model_function_inv(
+            targets, bkg, amp, phi, mini=mini, maxi=maxi
+        )
+        self.assertTrue(np.all((angs >= mini - 1e-6) & (angs <= maxi + 1e-6)))
+        np.testing.assert_allclose(
+            self.att._model_function(angs, bkg, amp, phi), targets, atol=1e-6
+        )
+
     def test_03_Sinus_plot(self):
         x = np.arange(0, 90, 5.0)
         y = self.att._model_function(x, 0.0, 50.0, 30.0)
