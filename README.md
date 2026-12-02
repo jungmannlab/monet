@@ -512,6 +512,12 @@ See `monet/__init__.py` for example configurations.
 
 `Test*` classes are simulation-only — no hardware or SDK required.
 
+For a copy-paste catalogue of **every** driver above with its exact
+`init_kwargs` (and the optional `secondary_attenuator` / FW102C block), see
+[`docs/examples/hardware_reference.yaml`](docs/examples/hardware_reference.yaml).
+Runnable example machines are in
+[`docs/examples/configs.yaml`](docs/examples/configs.yaml).
+
 ## Architecture
 
 ```

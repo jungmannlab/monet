@@ -14,6 +14,10 @@
 #                MM beam path, backed by the central server
 #   Deepglow   — minimal single-laser rig backed by a legacy Excel file
 #
+# For a copy-paste catalogue of EVERY supported driver (every laser, attenuator,
+# power meter, beam-path device, and the FW102C second attenuator) with its
+# exact init_kwargs, see hardware_reference.yaml in this folder.
+#
 # Names referenced across files stay consistent: the `beampath` object ids
 # here (DC, shutter) match the protocol's beampath keys, and the protocol's
 # preset strings (Ti488setting, ...) match the Micro-Manager presets in
