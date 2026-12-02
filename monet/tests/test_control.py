@@ -1532,3 +1532,124 @@ class TestControl(unittest.TestCase):
         self.assertEqual(res["diagnosis"], "no_light")
         self.assertFalse(res["changed"])
         self.assertEqual((res["kp"], res["ki"]), (0.7, 0.2))
+
+
+class TestSecondaryAttenuator(unittest.TestCase):
+    """Optional second attenuator (e.g. FW102C filter wheel)."""
+
+    def _config(
+        self, mode="switchable", default=1, positions=(1, 3), labels=None
+    ):
+        cfg = {
+            "index": {"name": "Scope"},
+            "attenuation": {
+                "classpath": "monet.attenuation.TestAttenuator",
+                "init_kwargs": {"bkg": 0, "amp": 50, "phi": 30},
+            },
+            "analysis": {
+                "classpath": "monet.analysis.LinearCurveAnalyzer",
+                "init_kwargs": {"min": 0, "max": 100, "step": 5},
+            },
+            "secondary_attenuator": {
+                "classpath": "monet.attenuation.TestFW102CFilterWheel",
+                "init_kwargs": {"default_position": default},
+                "mode": mode,
+                "default_position": default,
+                "positions": list(positions),
+                "labels": labels or {},
+            },
+        }
+        return cfg
+
+    def test_absent_section_is_backward_compatible(self):
+        cfg = self._config()
+        del cfg["secondary_attenuator"]
+        ctrl = mco.IlluminationControl(cfg, do_load_cal=False)
+        self.assertFalse(ctrl.has_secondary)
+        with self.assertRaises(ValueError):
+            ctrl.switch_filter_position(2)
+
+    def test_default_position_set_at_startup(self):
+        ctrl = mco.IlluminationControl(
+            self._config(default=2, positions=(2, 4)), do_load_cal=False
+        )
+        self.assertTrue(ctrl.has_secondary)
+        self.assertEqual(ctrl._secondary_position, 2)
+        self.assertEqual(ctrl.secondary_attenuator.curr_pos(), 2)
+        # Default position keeps the base microscope name.
+        self.assertEqual(ctrl.config["index"]["name"], "Scope")
+
+    def test_serve_path_does_not_actuate(self):
+        # auto_home=False (the serve path) must not move the wheel at startup.
+        ctrl = mco.IlluminationControl(
+            self._config(default=2), do_load_cal=False, auto_home=False
+        )
+        self.assertTrue(ctrl.has_secondary)
+        self.assertIsNone(ctrl._secondary_position)
+
+    def test_switch_updates_position_name_and_reloads(self):
+        ctrl = mco.IlluminationControl(
+            self._config(), do_load_cal=False, auto_home=False
+        )
+        ctrl._reload_calibration_context = mock.Mock()
+        ctrl.switch_filter_position(3)
+        self.assertEqual(ctrl._secondary_position, 3)
+        self.assertEqual(ctrl.secondary_attenuator.curr_pos(), 3)
+        self.assertEqual(ctrl.config["index"]["name"], "Scope | FW3")
+        ctrl._reload_calibration_context.assert_called_once_with()
+
+    def test_switch_back_to_default_restores_base_name(self):
+        ctrl = mco.IlluminationControl(
+            self._config(), do_load_cal=False, auto_home=False
+        )
+        ctrl._reload_calibration_context = mock.Mock()
+        ctrl.switch_filter_position(3)
+        ctrl.switch_filter_position(1)
+        self.assertEqual(ctrl.config["index"]["name"], "Scope")
+
+    def test_label_used_in_name(self):
+        ctrl = mco.IlluminationControl(
+            self._config(labels={3: "ND1"}),
+            do_load_cal=False,
+            auto_home=False,
+        )
+        ctrl._reload_calibration_context = mock.Mock()
+        ctrl.switch_filter_position(3)
+        self.assertEqual(ctrl.config["index"]["name"], "Scope | ND1")
+
+    def test_fixed_mode_refuses_switch(self):
+        ctrl = mco.IlluminationControl(
+            self._config(mode="fixed"), do_load_cal=False
+        )
+        with self.assertRaises(ValueError):
+            ctrl.switch_filter_position(3)
+
+    def test_switch_validates_configured_positions(self):
+        ctrl = mco.IlluminationControl(
+            self._config(positions=(1, 3)), do_load_cal=False, auto_home=False
+        )
+        ctrl._reload_calibration_context = mock.Mock()
+        with self.assertRaises(ValueError):
+            ctrl.switch_filter_position(9)
+
+    def test_laser_control_reload_hook_uses_database(self):
+        # The laser control overrides the reload hook to repopulate the whole
+        # per-(laser, power) calibration set, not the base single-cal load.
+        cfg = self._config()
+        cfg["database"] = "unused.xlsx"
+        cfg["lasers"] = {
+            488: {
+                "classpath": "monet.laser.TestLaser",
+                "init_kwargs": {},
+            }
+        }
+        ctrl = mco.IlluminationLaserControl(
+            cfg,
+            do_load_cal=False,
+            auto_enable_lasers=False,
+            auto_home=False,
+        )
+        with mock.patch.object(ctrl, "load_calibration_database") as mock_db:
+            ctrl.switch_filter_position(3)
+        mock_db.assert_called_once_with()
+        self.assertEqual(ctrl.config["index"]["name"], "Scope | FW3")

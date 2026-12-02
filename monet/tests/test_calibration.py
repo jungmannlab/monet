@@ -11,6 +11,7 @@ Test the calibration module of monet.
 import os
 import shutil
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -1096,3 +1097,90 @@ class TestCalibration(unittest.TestCase):
             self.assertTrue(
                 os.path.exists(os.path.join(d, "488nm_100mW.png")), sub
             )
+
+
+class TestCalibrateAllFilterPositions(unittest.TestCase):
+    """run_protocol_all_positions loops a switchable second attenuator."""
+
+    def _config(self, secondary_mode=None):
+        cfg = {
+            "database": "monet/tests/TestData/calibrate/fw_power.xlsx",
+            "index": {"name": "Scope"},
+            "powermeter": {
+                "classpath": "monet.powermeter.TestPowerMeter",
+                "init_kwargs": {
+                    "bkg": 0,
+                    "amp": 50,
+                    "phi": 30,
+                    "start": 10,
+                    "step": 5,
+                    "noise": 1,
+                },
+            },
+            "attenuation": {
+                "classpath": "monet.attenuation.TestAttenuator",
+                "init_kwargs": {"bkg": 0, "amp": 50, "phi": 30},
+            },
+            "analysis": {
+                "classpath": "monet.analysis.SinusAttenuationCurveAnalyzer",
+                "init_kwargs": {"min": 30, "max": 100, "step": 5},
+            },
+            "lasers": {
+                488: {
+                    "classpath": "monet.laser.TestLaser",
+                    "init_kwargs": {"port": "COM4"},
+                },
+            },
+        }
+        if secondary_mode is not None:
+            cfg["secondary_attenuator"] = {
+                "classpath": "monet.attenuation.TestFW102CFilterWheel",
+                "init_kwargs": {"default_position": 1},
+                "mode": secondary_mode,
+                "default_position": 1,
+                "positions": [1, 3],
+            }
+        return cfg
+
+    def _protocol(self):
+        return {
+            "laser_sequence": [488],
+            "laser_powers": {488: [100]},
+            "beampath": {},
+        }
+
+    def test_switchable_loops_positions_under_distinct_names(self):
+        pc = mca.CalibrationProtocol2D(
+            self._config("switchable"), self._protocol()
+        )
+        seen = []
+
+        def _fake_run_protocol(**kwargs):
+            inst = pc.instrument
+            seen.append(
+                (inst._secondary_position, inst.config["index"]["name"])
+            )
+            return "ran"
+
+        pc.run_protocol = _fake_run_protocol
+        results = pc.run_protocol_all_positions()
+
+        # one run per configured position, each under its own name sub-label
+        self.assertEqual(seen, [(1, "Scope"), (3, "Scope | FW3")])
+        self.assertEqual(set(results.keys()), {1, 3})
+        # the wheel is left at the default position afterwards
+        self.assertEqual(pc.instrument._secondary_position, 1)
+        self.assertEqual(pc.instrument.config["index"]["name"], "Scope")
+
+    def test_no_secondary_single_pass(self):
+        pc = mca.CalibrationProtocol2D(self._config(None), self._protocol())
+        pc.run_protocol = mock.Mock(return_value="ran")
+        results = pc.run_protocol_all_positions()
+        self.assertEqual(results, {None: "ran"})
+        pc.run_protocol.assert_called_once()
+
+    def test_fixed_mode_single_pass(self):
+        pc = mca.CalibrationProtocol2D(self._config("fixed"), self._protocol())
+        pc.run_protocol = mock.Mock(return_value="ran")
+        results = pc.run_protocol_all_positions()
+        self.assertEqual(results, {None: "ran"})
