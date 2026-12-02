@@ -232,10 +232,18 @@ class KinesisAttenuator(AbstractAttenuator):
         Parameters
         ----------
         pos : float
-            The position in real-world units (degrees).
+            The position in real-world units (degrees). Wrapped into the
+            mount's ``[0, 360)`` travel range before moving, so a control
+            value the calibration inverse produces just below the range
+            (e.g. ``-4`` deg) maps to the mechanically identical ``356``
+            deg instead of being rejected by the Kinesis stage (its
+            configured position range starts at 0). ``-4`` and ``356`` are
+            the same physical orientation, so this is exact regardless of
+            the attenuation model.
             ``get_device_unit_from_real_value`` converts this to encoder
             steps.
         """
+        pos = pos % 360.0
         pos_devu = self.device.get_device_unit_from_real_value(pos, "DISTANCE")
         self.device.move_to_position(pos_devu)
         self._wait()
