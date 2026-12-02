@@ -2299,6 +2299,21 @@ class AdjustTab(_MonetTab):
         bp_row.addStretch()
         layout.addLayout(bp_row)
 
+        # Second attenuator (e.g. FW102C filter wheel). Hidden unless the
+        # instrument has one configured (set_pc populates and reveals it).
+        self._fw_group = QGroupBox("Second attenuator (filter wheel)")
+        fw_layout = QHBoxLayout()
+        fw_layout.addWidget(QLabel("Position:"))
+        self._fw_combo = QComboBox()
+        fw_layout.addWidget(self._fw_combo)
+        self._btn_fw_set = QPushButton("Switch")
+        self._btn_fw_set.clicked.connect(self._on_filter_set)
+        fw_layout.addWidget(self._btn_fw_set)
+        fw_layout.addStretch()
+        self._fw_group.setLayout(fw_layout)
+        self._fw_group.setVisible(False)
+        layout.addWidget(self._fw_group)
+
         # Status
         self._status = QLabel("")
         layout.addWidget(self._status)
@@ -2315,6 +2330,7 @@ class AdjustTab(_MonetTab):
                 self._att_spin.setValue(float(pos))
         except Exception:
             pass
+        self._populate_filter_positions(pc)
         try:
             laser = pc.instrument.curr_laser
             pwr = pc.instrument.lasers[laser].power
@@ -2512,6 +2528,47 @@ class AdjustTab(_MonetTab):
             self._emit_status("Ready", 2000)
 
         self._run_hw(_do, "Closing beampath…", on_done=_done)
+
+    def _populate_filter_positions(self, pc):
+        """Reveal and fill the filter-wheel selector if one is configured."""
+        inst = getattr(pc, "instrument", None)
+        if inst is None or not getattr(inst, "has_secondary", False):
+            self._fw_group.setVisible(False)
+            return
+        switchable = getattr(inst, "_secondary_mode", "fixed") == "switchable"
+        positions = (
+            list(getattr(inst, "_secondary_positions", []))
+            if switchable
+            else [getattr(inst, "_secondary_default", None)]
+        )
+        positions = [p for p in positions if p is not None]
+        self._fw_combo.clear()
+        for p in positions:
+            self._fw_combo.addItem(str(p), p)
+        current = getattr(inst, "_secondary_position", None)
+        if current is not None:
+            idx = self._fw_combo.findData(current)
+            if idx >= 0:
+                self._fw_combo.setCurrentIndex(idx)
+        # In fixed mode there is nothing to switch between.
+        self._btn_fw_set.setEnabled(switchable and len(positions) > 1)
+        self._fw_group.setVisible(True)
+
+    def _on_filter_set(self):
+        if self._pc is None:
+            return
+        pos = self._fw_combo.currentData()
+        if pos is None:
+            return
+
+        def _do():
+            self._pc.instrument.switch_filter_position(int(pos))
+
+        def _done():
+            self._status.setText("Filter wheel at position {}.".format(pos))
+            self._emit_status("Ready", 2000)
+
+        self._run_hw(_do, "Switching filter wheel…", on_done=_done)
 
 
 # ---------------------------------------------------------------------------
