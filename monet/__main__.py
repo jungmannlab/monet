@@ -743,6 +743,29 @@ class MonetAdjustInteractive(cmd.Cmd):
             print(str(e))
             return
 
+    def do_filter(self, pos):
+        """Switch the second attenuator (e.g. FW102C filter wheel) position.
+
+        Parameters
+        ----------
+        pos : int
+            Filter-wheel position to switch to. In 'switchable' mode this
+            also loads that position's calibration; in 'fixed' mode only the
+            default position is used and switching is refused.
+        """
+        inst = self.pc.instrument
+        if not getattr(inst, "has_secondary", False):
+            print("No second attenuator configured.")
+            return
+        if not pos:
+            print("Current filter position:", inst._secondary_position)
+            return
+        try:
+            inst.switch_filter_position(int(pos))
+            print("Filter position set to", inst._secondary_position)
+        except Exception as e:
+            print(str(e))
+
     def do_autoshutter(self, line):
         """set autoshutter"""
         try:

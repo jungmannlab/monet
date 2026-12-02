@@ -1221,6 +1221,69 @@ class CalibrationProtocol2D(CalibrationProtocol1D):
             # re-runs within the same minute.
             shutil.copytree(lfolder, sfolder, dirs_exist_ok=True)
 
+    def run_protocol_all_positions(self, positions=None, **kwargs):
+        """Run the full protocol once per second-attenuator position.
+
+        For a ``switchable`` second attenuator (e.g. an FW102C filter wheel),
+        each position has its own calibration. This drives the wheel to each
+        configured position in turn and runs :meth:`run_protocol`; because
+        moving the wheel repoints the calibration name (see
+        :meth:`monet.control.IlluminationControl.set_secondary_position`),
+        every position's calibrations are saved under its own name sub-label.
+
+        With no second attenuator (or one in ``fixed`` mode) this is just a
+        single :meth:`run_protocol` call, so callers can use it unconditionally.
+
+        Parameters
+        ----------
+        positions : iterable of int or None
+            Positions to calibrate. Defaults to the configured
+            ``positions`` (or the single default position).
+        **kwargs
+            Forwarded to :meth:`run_protocol`.
+
+        Returns
+        -------
+        dict
+            ``{position: run_protocol_return}`` for each calibrated position
+            (a single ``{None: ...}`` entry when there is no switchable wheel).
+        """
+        inst = self.instrument
+        switchable = (
+            getattr(inst, "has_secondary", False)
+            and getattr(inst, "_secondary_mode", "fixed") == "switchable"
+        )
+        if not switchable:
+            return {None: self.run_protocol(**kwargs)}
+
+        if positions is None:
+            positions = inst._secondary_positions or [inst._secondary_default]
+        # Drop unset entries so a switchable config without positions/default
+        # does not try to move the wheel to None (int(None) -> TypeError).
+        positions = [p for p in positions if p is not None]
+        if not positions:
+            return {None: self.run_protocol(**kwargs)}
+        results = {}
+        try:
+            for pos in positions:
+                logger.info("Calibrating filter-wheel position %s", pos)
+                inst.set_secondary_position(pos)
+                results[pos] = self.run_protocol(**kwargs)
+        finally:
+            # Leave the wheel (and the active calibration name) at the default.
+            # Never let a failed restore mask an exception from the run above.
+            if inst._secondary_default is not None:
+                try:
+                    inst.set_secondary_position(inst._secondary_default)
+                except Exception:
+                    logger.warning(
+                        "Could not restore filter wheel to its default "
+                        "position %s after calibration.",
+                        inst._secondary_default,
+                        exc_info=True,
+                    )
+        return results
+
     def _prune_laser_plots(self, folder, laser_ints):
         """Remove saved plots/tables for ``laser_ints`` from ``folder``.
 

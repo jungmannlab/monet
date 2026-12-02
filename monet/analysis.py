@@ -220,10 +220,18 @@ class SinusAttenuationCurveAnalyzer(AbstractAttenuationCurveAnalyzer):
     def _model_function_inv(self, y, bkg, amp, phi, mini, maxi):
         """Calculate the inverse of the squared sine.
 
+        Each power value is reached on two flanks per 90 deg period: a
+        *rising* flank (``arcsin``) and a *falling* flank (``pi - arcsin``,
+        i.e. power decreasing with increasing angle). Whichever flank falls
+        inside the calibrated ``[mini, maxi]`` range is returned, so a
+        calibration covering only a downward flank inverts correctly; the
+        rising flank is preferred when both are in range (back-compatible
+        with upward calibrations).
+
         Notes
         -----
-        ``alpha = np.arcsin((out - bkg) / amp * 2 - 1) / 2 * 180 / np.pi
-        - phi``
+        ``alpha_rising = np.arcsin((out - bkg) / amp * 2 - 1) / 4 * 180
+        / np.pi - phi``
         """
         logger.debug("inverting squared sinus model function")
         logger.debug(
@@ -236,19 +244,31 @@ class SinusAttenuationCurveAnalyzer(AbstractAttenuationCurveAnalyzer):
                     str(bkg), str(bkg + amp)
                 )
             )
-        alpha = np.arcsin((y - bkg) / amp * 2 - 1) / 4 * 180 / np.pi - phi
-        if isinstance(alpha, np.ndarray):
-            alpha[alpha < mini] = alpha[alpha < mini] + 90
-            alpha[alpha > maxi] = alpha[alpha > maxi] - 90
-        else:
-            for i in range(5):
-                if alpha < mini:
-                    alpha += 90
-                elif alpha > maxi:
-                    alpha -= 90
-                else:
-                    break
-        return alpha
+        scalar = np.ndim(y) == 0
+        # s = sin(4*pi/180 * (alpha + phi)); clip guards floating-point
+        # rounding at the y = bkg / y = bkg + amp boundaries.
+        s = np.clip(
+            (np.asarray(y, dtype=float) - bkg) / amp * 2 - 1, -1.0, 1.0
+        )
+        asin = np.arcsin(s)
+        deg = 180.0 / (4.0 * np.pi)  # X[rad] -> alpha[deg]
+        rising = asin * deg - phi
+        falling = (np.pi - asin) * deg - phi
+        period = 90.0
+
+        def wrap(a):
+            # smallest a + 90*k that is >= mini (the in-range candidate, if
+            # any; else the nearest above mini, which is then > maxi)
+            return a + period * np.ceil((mini - a) / period)
+
+        rising_w = wrap(rising)
+        falling_w = wrap(falling)
+        alpha = np.where(
+            rising_w <= maxi,
+            rising_w,
+            np.where(falling_w <= maxi, falling_w, rising_w),
+        )
+        return float(alpha) if scalar else alpha
 
     def _model_function_estinit(self, y, x):
         """Estimate initial parameters for a squared-sinusoidal fit.

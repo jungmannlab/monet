@@ -4,13 +4,19 @@
 #
 # Required keys per microscope: database, index, powermeter, attenuation,
 # analysis. Optional: lasers (for 2D / multi-laser protocols), beampath
-# (Micro-Manager devices), dest_calibration_plot.
+# (Micro-Manager devices), dest_calibration_plot, secondary_attenuator
+# (a second, discrete attenuator such as a Thorlabs FW102C filter wheel —
+# see the commented block in the Voyager example below).
 #
 # The three example microscopes below are meant to be read top-to-bottom:
 #   sim        — pure simulation, runs with zero hardware/SDKs
 #   Voyager    — full Nikon Ti2 rig: 3 lasers, Kinesis attenuator, TLPM meter,
 #                MM beam path, backed by the central server
 #   Deepglow   — minimal single-laser rig backed by a legacy Excel file
+#
+# For a copy-paste catalogue of EVERY supported driver (every laser, attenuator,
+# power meter, beam-path device, and the FW102C second attenuator) with its
+# exact init_kwargs, see hardware_reference.yaml in this folder.
 #
 # Names referenced across files stay consistent: the `beampath` object ids
 # here (DC, shutter) match the protocol's beampath keys, and the protocol's
@@ -93,6 +99,25 @@ Voyager:
     # config group; `shutter` drives the MM Core shutter.
     DC:      {classpath: monet.beampath.NikonFilterWheel, init_kwargs: {SN: 1234}}
     shutter: {classpath: monet.beampath.NikonShutter,     init_kwargs: {SN: 123456}}
+
+  # Optional second attenuator: a Thorlabs FW102C/FW212C motorized filter wheel
+  # in the beam in addition to the primary (Kinesis) attenuator. Omit the whole
+  # block for rigs without one (fully backward compatible).
+  #   mode: fixed      -> monet drives the wheel to default_position and leaves
+  #                       it there; the primary calibration (taken with that
+  #                       filter in the beam) applies. No per-position cal.
+  #   mode: switchable -> the position can be changed at run time (GUI Adjust
+  #                       tab / `filter` in the CLI adjust shell); each position
+  #                       has its OWN calibration, stored under a name sub-label
+  #                       (e.g. 'Voyager | ND1'). Calibrate every position with
+  #                       CalibrationProtocol2D.run_protocol_all_positions().
+  # secondary_attenuator:
+  #   classpath: monet.attenuation.FW102CFilterWheel
+  #   init_kwargs: {port: COM9}        # baudrate defaults to 115200
+  #   mode: switchable
+  #   default_position: 1
+  #   positions: [1, 3]                # selectable positions (switchable mode)
+  #   labels: {3: ND1}                 # optional name sub-label per position
 
   dest_calibration_plot: ./calibration_plots/
 

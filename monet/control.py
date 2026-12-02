@@ -108,6 +108,11 @@ class IlluminationControl:
                     e,
                 )
 
+        # Optional second attenuator (e.g. a Thorlabs FW102C filter wheel).
+        # Must run before do_load_cal so the calibration is loaded under the
+        # right (position-dependent) name — see _init_secondary_attenuator.
+        self._init_secondary_attenuator(config, auto_home)
+
         if do_load_cal:
             try:
                 self.load_calibration()
@@ -149,6 +154,141 @@ class IlluminationControl:
     def set_attenuator(self, value):
         """Set the attenuator value."""
         self.attenuator.set(value)
+
+    # -- secondary attenuator (e.g. FW102C filter wheel) ------------------
+
+    def _init_secondary_attenuator(self, config, auto_home):
+        """Load and configure the optional second attenuator.
+
+        Backward-compatible: with no ``secondary_attenuator`` section the
+        instrument behaves exactly as before (``has_secondary`` is False).
+
+        The section carries the usual driver keys plus control-level keys::
+
+            secondary_attenuator:
+              classpath: monet.attenuation.FW102CFilterWheel
+              init_kwargs: {port: COM9}
+              mode: fixed            # 'fixed' | 'switchable'
+              default_position: 1
+              positions: [1, 3]      # switchable: selectable positions
+              labels: {3: ND1}       # optional name-suffix per position
+
+        In ``fixed`` mode monet just drives the wheel to ``default_position``
+        (so the existing single calibration — taken with that filter in the
+        beam — applies). In ``switchable`` mode the position can be changed at
+        run time; each position has its own calibration, stored under a
+        name sub-label of the microscope (see :meth:`switch_filter_position`).
+        Moving the wheel to its default is gated on ``auto_home`` so the
+        ``serve`` path (``auto_home=False``) does not actuate at startup.
+        """
+        self.has_secondary = False
+        sec = config.get("secondary_attenuator")
+        if not sec:
+            return
+        settgs = sec.get("settings", None)
+        self.secondary_attenuator = load_class(
+            sec["classpath"], sec["init_kwargs"], settgs
+        )
+        self.has_secondary = True
+        self._secondary_mode = sec.get("mode", "fixed")
+        self._secondary_default = sec.get("default_position")
+        self._secondary_positions = list(sec.get("positions") or [])
+        self._secondary_labels = dict(sec.get("labels") or {})
+        # The microscope name without any position sub-label; the default
+        # position keeps this base name so existing calibrations still load.
+        self._secondary_base_name = config["index"][DEVICE_TAG]
+        self._secondary_position = None
+        if auto_home and self._secondary_default is not None:
+            try:
+                self.set_secondary_position(self._secondary_default)
+            except Exception as e:
+                logger.warning(
+                    "Could not set secondary attenuator to its default "
+                    "position %s: %s.",
+                    self._secondary_default,
+                    e,
+                )
+
+    def _secondary_device_name(self, position):
+        """Microscope name for ``position`` (base name for the default)."""
+        base = self._secondary_base_name
+        default = self._secondary_default
+        if default is not None and int(position) == int(default):
+            return base
+        label = (
+            self._secondary_labels.get(position)
+            or self._secondary_labels.get(str(position))
+            or "FW{}".format(position)
+        )
+        return "{} | {}".format(base, label)
+
+    def _apply_secondary_name(self, position):
+        """Point the active calibration name at ``position``'s sub-label."""
+        self.config["index"][DEVICE_TAG] = self._secondary_device_name(
+            position
+        )
+
+    def set_secondary_position(self, position):
+        """Move the second attenuator and point the calibration name at it.
+
+        Moves the hardware and updates the active calibration name (so a
+        subsequent calibration is saved, and a subsequent load reads, under
+        this position's sub-label). Does NOT reload the calibration — use
+        :meth:`switch_filter_position` for a live switch that also reloads.
+        """
+        if not self.has_secondary:
+            raise ValueError("No secondary attenuator configured.")
+        position = int(position)
+        self.secondary_attenuator.set(position)
+        self._secondary_position = position
+        self._apply_secondary_name(position)
+
+    def switch_filter_position(self, position):
+        """Switch the second attenuator to ``position`` and reload its cal.
+
+        Only valid in ``switchable`` mode. Moves the wheel, repoints the
+        calibration name, and reloads the calibration for the new position.
+
+        The wheel physically moves before the calibration is loaded, so a
+        position that has not been calibrated yet must leave the instrument
+        *uncalibrated* — not silently reusing the previous position's
+        calibration (which would set a wrong power with the new filter in the
+        beam). We therefore fail closed: mark uncalibrated first, then load;
+        a missing/partial calibration for this position is logged, not raised.
+        """
+        if not self.has_secondary:
+            raise ValueError("No secondary attenuator configured.")
+        if self._secondary_mode != "switchable":
+            raise ValueError(
+                "Secondary attenuator is in 'fixed' mode; position "
+                "switching is disabled. Set mode: switchable to enable it."
+            )
+        position = int(position)
+        if (
+            self._secondary_positions
+            and position not in self._secondary_positions
+        ):
+            raise ValueError(
+                "Position {} not in configured positions {}.".format(
+                    position, self._secondary_positions
+                )
+            )
+        self.set_secondary_position(position)
+        self.is_calibrated = False
+        try:
+            self._reload_calibration_context()
+        except Exception as exc:
+            logger.warning(
+                "Switched second attenuator to position %s, but no "
+                "calibration could be loaded for it (%s). The instrument is "
+                "uncalibrated at this position until it is calibrated.",
+                position,
+                exc,
+            )
+
+    def _reload_calibration_context(self):
+        """Reload the calibration after a filter switch (base: single cal)."""
+        self.load_calibration()
 
     def attenuator_hysteresis_probe(self, read_power, delta=5.0, settle=0.5):
         """Quantify attenuator backlash by re-approaching one angle two ways.
@@ -266,6 +406,7 @@ class IlluminationControl:
         previous instance. Safe to call more than once.
         """
         release_hardware(getattr(self, "attenuator", None))
+        release_hardware(getattr(self, "secondary_attenuator", None))
 
 
 class IlluminationLaserControl(IlluminationControl):
@@ -1430,6 +1571,10 @@ class IlluminationLaserControl(IlluminationControl):
         else:
             raise ValueError("Unknown power mode '{}'.".format(mode))
         return float(lo), float(hi)
+
+    def _reload_calibration_context(self):
+        """Reload the per-(laser, power) calibration set after a switch."""
+        self.load_calibration_database()
 
     def load_calibration_database(self):
         load_index = {DEVICE_TAG: self.config["index"][DEVICE_TAG]}

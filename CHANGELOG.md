@@ -10,6 +10,40 @@ move the `[Unreleased]` notes into a new `[x.y.z]` section dated today, then
 
 ## [Unreleased]
 
+## [0.7.17] - 2026-12-02
+
+### Added
+- **Optional second attenuator (Thorlabs FW102C/FW212C filter wheel).** A
+  discrete, serial filter wheel can now sit in the beam alongside the primary
+  attenuator, configured via an optional `secondary_attenuator` config section
+  (rigs without one are unaffected). Two modes: `fixed` parks it at a default
+  position (the existing calibration applies); `switchable` lets you change
+  position at run time, with a **separate calibration per position** stored
+  under a microscope-name sub-label (e.g. `Voyager | ND1`) — so no database
+  schema change. Manual switching via the GUI Adjust tab and the `filter`
+  command in the CLI adjust shell; `CalibrationProtocol2D.run_protocol_all_positions()`
+  calibrates every position. Switching to an as-yet-uncalibrated position fails
+  closed (leaves the instrument uncalibrated rather than applying the wrong
+  calibration). The default-position move is gated on `auto_home`, so `serve`
+  does not actuate at startup.
+- **`docs/examples/hardware_reference.yaml`.** A copy-paste catalogue of every
+  supported driver (power meters, attenuators, analyzers, lasers, beam-path
+  devices, and the FW102C second attenuator) with its exact `init_kwargs`. A
+  new `test_hardware_reference` drift guard keeps it complete and accurate.
+
+### Fixed
+- **Sinusoidal calibration inverts on a downward flank.** A half-wave-plate
+  calibration whose operating range covers a *descending* flank (power
+  decreasing with increasing angle) now inverts to an in-range angle instead of
+  an out-of-range one a period away: the inverse considers both sine branches
+  and returns whichever lands in `[min, max]` (preferring the rising flank when
+  both do, so upward calibrations are unchanged).
+- **Kinesis rotation-mount angles wrap into `[0, 360)`.** A control value the
+  calibration inverse legitimately produces just below the range (e.g. `-4°`,
+  or a user-configured `min < 0`) now maps to the mechanically identical `356°`
+  instead of being rejected by the stage. Covers both the power-set and
+  calibration-sweep paths.
+
 ## [0.7.16] - 2026-11-27
 
 ### Fixed

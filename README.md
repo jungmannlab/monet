@@ -491,6 +491,13 @@ Microscope configurations are defined in YAML files referenced by `MONET_CONFIG_
 - `analysis` — classpath and init kwargs (curve fitting parameters)
 - `lasers` — per-wavelength laser definitions (for 2D protocols)
 - `beampath` — filter wheel and shutter definitions
+- `secondary_attenuator` — *optional* second, discrete attenuator (e.g. a
+  Thorlabs FW102C filter wheel) alongside the primary one. `mode: fixed`
+  parks it at `default_position` (the primary calibration, taken with that
+  filter in the beam, applies); `mode: switchable` lets you change position
+  at run time, with a **separate calibration per position** stored under a
+  name sub-label (e.g. `Voyager | ND1`). Omit the key entirely for rigs
+  without one. See the commented block in `docs/examples/configs.yaml`.
 
 See `monet/__init__.py` for example configurations.
 
@@ -499,11 +506,17 @@ See `monet/__init__.py` for example configurations.
 | Kind | Classes |
 |---|---|
 | Lasers (`monet.laser`) | `TestLaser`, `MPBVFL`, `Toptica`, `Cobolt`, `Cobolt_OEM`, `LaserQuantum` |
-| Attenuators (`monet.attenuation`) | `TestAttenuator`, `KinesisAttenuator`, `AAAOTFAttenuator`, `NIdaqmxAOAttenuator` |
+| Attenuators (`monet.attenuation`) | `TestAttenuator`, `KinesisAttenuator`, `AAAOTFAttenuator`, `NIdaqmxAOAttenuator`, `FW102CFilterWheel` (secondary) |
 | Power meters (`monet.powermeter`) | `TestPowerMeter`, `ThorlabsPowerMeter` |
 | Beam-path devices (`monet.beampath`) | `TestShutter`, `NikonShutter`, `NikonFilterWheel`, `NikonNosepiece` |
 
 `Test*` classes are simulation-only — no hardware or SDK required.
+
+For a copy-paste catalogue of **every** driver above with its exact
+`init_kwargs` (and the optional `secondary_attenuator` / FW102C block), see
+[`docs/examples/hardware_reference.yaml`](docs/examples/hardware_reference.yaml).
+Runnable example machines are in
+[`docs/examples/configs.yaml`](docs/examples/configs.yaml).
 
 ## Architecture
 

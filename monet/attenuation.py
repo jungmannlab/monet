@@ -14,6 +14,7 @@ plate in front of the polarizing beam splitter.
 import abc
 import logging
 import os
+import re
 import time
 
 import pandas as pd
@@ -27,6 +28,27 @@ from icecream import ic
 
 logger = logging.getLogger(__name__)
 ic.configureOutput(outputFunction=logger.debug)
+
+# Human-readable serial parameters -> pyserial constants, shared by the
+# serial device drivers below (AAAOTF_lowlevel, FW102C_lowlevel).
+_SERIAL_PARITY = {
+    "N": serial.PARITY_NONE,
+    "E": serial.PARITY_EVEN,
+    "O": serial.PARITY_ODD,
+    "M": serial.PARITY_MARK,
+    "S": serial.PARITY_SPACE,
+}
+_SERIAL_BYTESIZE = {
+    5: serial.FIVEBITS,
+    6: serial.SIXBITS,
+    7: serial.SEVENBITS,
+    8: serial.EIGHTBITS,
+}
+_SERIAL_STOPBITS = {
+    1: serial.STOPBITS_ONE,
+    2: serial.STOPBITS_TWO,
+    1.5: serial.STOPBITS_ONE_POINT_FIVE,
+}
 
 
 class AbstractAttenuator(abc.ABC):
@@ -232,10 +254,18 @@ class KinesisAttenuator(AbstractAttenuator):
         Parameters
         ----------
         pos : float
-            The position in real-world units (degrees).
+            The position in real-world units (degrees). Wrapped into the
+            mount's ``[0, 360)`` travel range before moving, so a control
+            value the calibration inverse produces just below the range
+            (e.g. ``-4`` deg) maps to the mechanically identical ``356``
+            deg instead of being rejected by the Kinesis stage (its
+            configured position range starts at 0). ``-4`` and ``356`` are
+            the same physical orientation, so this is exact regardless of
+            the attenuation model.
             ``get_device_unit_from_real_value`` converts this to encoder
             steps.
         """
+        pos = pos % 360.0
         pos_devu = self.device.get_device_unit_from_real_value(pos, "DISTANCE")
         self.device.move_to_position(pos_devu)
         self._wait()
@@ -313,30 +343,12 @@ class AAAOTF_lowlevel(serial.Serial):
         stopbits=1,
         timeout=1,
     ):
-        paritydict = {
-            "N": serial.PARITY_NONE,
-            "E": serial.PARITY_EVEN,
-            "O": serial.PARITY_ODD,
-            "M": serial.PARITY_MARK,
-            "S": serial.PARITY_SPACE,
-        }
-        bytesizedict = {
-            5: serial.FIVEBITS,
-            6: serial.SIXBITS,
-            7: serial.SEVENBITS,
-            8: serial.EIGHTBITS,
-        }
-        stopbitsdict = {
-            1: serial.STOPBITS_ONE,
-            2: serial.STOPBITS_TWO,
-            1.5: serial.STOPBITS_ONE_POINT_FIVE,
-        }
         super().__init__(
             port=port,
             baudrate=baudrate,
-            bytesize=bytesizedict[bytesize],
-            parity=paritydict[parity],
-            stopbits=stopbitsdict[stopbits],
+            bytesize=_SERIAL_BYTESIZE[bytesize],
+            parity=_SERIAL_PARITY[parity],
+            stopbits=_SERIAL_STOPBITS[stopbits],
             timeout=timeout,
         )
 
@@ -609,3 +621,160 @@ class NIdaqmxAOAttenuator(AbstractAttenuator):
                     t.close()
                 except Exception:
                     pass
+
+
+class FW102C_lowlevel(serial.Serial):
+    """Low-level serial communication with a Thorlabs FW102C/FW212C
+    motorized filter wheel.
+
+    The wheel speaks ASCII over a USB virtual COM port: each command is
+    terminated with a carriage return, the device echoes the command, and
+    the reply ends with a ``> `` prompt. Only the handful of commands monet
+    needs are wrapped (``pos``, ``pcount``). See the FW102C manual for the
+    full command set.
+
+    Parameters
+    ----------
+    port : str
+        Serial port (e.g. 'COM9' on Windows, '/dev/ttyUSB0' on Linux).
+    baudrate : int
+        Baud rate. The FW102C default is 115200.
+    bytesize, parity, stopbits, timeout : as for :class:`serial.Serial`.
+    """
+
+    def __init__(
+        self,
+        port="COM1",
+        baudrate=115200,
+        bytesize=8,
+        parity="N",
+        stopbits=1,
+        timeout=2,
+    ):
+        super().__init__(
+            port=port,
+            baudrate=baudrate,
+            bytesize=_SERIAL_BYTESIZE[bytesize],
+            parity=_SERIAL_PARITY[parity],
+            stopbits=_SERIAL_STOPBITS[stopbits],
+            timeout=timeout,
+        )
+
+    def _query(self, command):
+        """Send ``command`` and return the device's reply up to the prompt."""
+        self.reset_input_buffer()
+        self.write((command + "\r").encode())
+        # The wheel ends every reply with a '>' prompt; read up to it.
+        return self.read_until(b">").decode(errors="ignore")
+
+    @staticmethod
+    def _last_number(reply):
+        """Parse the trailing integer the wheel returns in a query reply.
+
+        The reply echoes the (digit-free) query — e.g. ``pos?`` — then the
+        numeric value and the prompt, so the last integer in the reply is
+        the value.
+        """
+        nums = re.findall(r"\d+", reply)
+        if not nums:
+            raise ValueError(
+                "No numeric response from FW102C: {!r}".format(reply)
+            )
+        return int(nums[-1])
+
+    def get_position(self):
+        """Return the current filter-wheel position (1-based int)."""
+        return self._last_number(self._query("pos?"))
+
+    def set_position(self, position):
+        """Rotate the wheel to ``position`` (1-based int)."""
+        self._query("pos={:d}".format(int(position)))
+
+    def get_poscount(self):
+        """Return the number of positions on the wheel (6 or 12)."""
+        return self._last_number(self._query("pcount?"))
+
+
+class FW102CFilterWheel(AbstractAttenuator):
+    """Thorlabs FW102C/FW212C motorized filter wheel as a secondary,
+    discrete attenuator.
+
+    Unlike the primary (continuous) attenuator, this exposes a small number
+    of integer positions, each holding a fixed (ND/bandpass) filter;
+    ``set(position)`` rotates to one of them. It is used either in a single
+    fixed default position, or switched between positions each of which has
+    its own calibration — see :class:`monet.control.IlluminationControl`
+    and the ``secondary_attenuator`` config section.
+    """
+
+    def __init__(self, attenuation_config, wait_after_move=0.5):
+        """Initialize the filter wheel.
+
+        Parameters
+        ----------
+        attenuation_config : dict
+            Serial-connection keys (a subset of ``port``, ``baudrate``,
+            ``bytesize``, ``parity``, ``stopbits``, ``timeout``).
+        wait_after_move : float
+            Seconds to wait after a move so the wheel settles.
+        """
+        super().__init__(attenuation_config)
+        self.wait_after_move = wait_after_move
+
+    def _connect(self):
+        """Open the serial connection to the filter wheel."""
+        pot_pars = [
+            "port",
+            "baudrate",
+            "bytesize",
+            "parity",
+            "stopbits",
+            "timeout",
+        ]
+        connection_pars = {
+            k: v for k, v in self.config.items() if k in pot_pars
+        }
+        self.lowlvl = FW102C_lowlevel(**connection_pars)
+        return self.lowlvl
+
+    def set(self, val):
+        """Rotate the wheel to integer position ``val``."""
+        self.lowlvl.set_position(int(val))
+        time.sleep(self.wait_after_move)
+
+    def curr_pos(self):
+        """Return the current wheel position (1-based int)."""
+        return self.lowlvl.get_position()
+
+    def position_count(self):
+        """Return the number of positions on the wheel."""
+        return self.lowlvl.get_poscount()
+
+    def home(self):
+        """No-op: a filter wheel's positions are absolute (no homing)."""
+        pass
+
+
+class TestFW102CFilterWheel(AbstractAttenuator):
+    """Simulated FW102C filter wheel for tests (no serial hardware)."""
+
+    def __init__(self, attenuation_config):
+        super().__init__(attenuation_config)
+        self._pos = int(attenuation_config.get("default_position", 1))
+
+    def _connect(self):
+        logger.debug("Simulate connecting to FW102C filter wheel.")
+        return None
+
+    def set(self, val):
+        self._pos = int(val)
+        logger.debug("Simulate FW102C set to position %d", self._pos)
+
+    def curr_pos(self):
+        return self._pos
+
+    def position_count(self):
+        return int(self.config.get("position_count", 6))
+
+    def home(self):
+        logger.debug("Simulate FW102C home (no-op).")
