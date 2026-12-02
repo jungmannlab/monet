@@ -1632,6 +1632,22 @@ class TestSecondaryAttenuator(unittest.TestCase):
         with self.assertRaises(ValueError):
             ctrl.switch_filter_position(9)
 
+    def test_switch_to_uncalibrated_position_fails_closed(self):
+        # Switching to a position with no calibration must NOT crash and must
+        # leave the instrument uncalibrated (not silently reuse the previous
+        # position's calibration while the new filter is in the beam).
+        ctrl = mco.IlluminationControl(
+            self._config(), do_load_cal=False, auto_home=False
+        )
+        ctrl.is_calibrated = True  # as if the default position were calibrated
+        ctrl._reload_calibration_context = mock.Mock(
+            side_effect=FileNotFoundError("no calibration for this position")
+        )
+        ctrl.switch_filter_position(3)  # must not raise
+        self.assertEqual(ctrl._secondary_position, 3)
+        self.assertEqual(ctrl.config["index"]["name"], "Scope | FW3")
+        self.assertFalse(ctrl.is_calibrated)
+
     def test_laser_control_reload_hook_uses_database(self):
         # The laser control overrides the reload hook to repopulate the whole
         # per-(laser, power) calibration set, not the base single-cal load.

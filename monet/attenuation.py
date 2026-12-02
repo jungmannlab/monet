@@ -29,6 +29,27 @@ from icecream import ic
 logger = logging.getLogger(__name__)
 ic.configureOutput(outputFunction=logger.debug)
 
+# Human-readable serial parameters -> pyserial constants, shared by the
+# serial device drivers below (AAAOTF_lowlevel, FW102C_lowlevel).
+_SERIAL_PARITY = {
+    "N": serial.PARITY_NONE,
+    "E": serial.PARITY_EVEN,
+    "O": serial.PARITY_ODD,
+    "M": serial.PARITY_MARK,
+    "S": serial.PARITY_SPACE,
+}
+_SERIAL_BYTESIZE = {
+    5: serial.FIVEBITS,
+    6: serial.SIXBITS,
+    7: serial.SEVENBITS,
+    8: serial.EIGHTBITS,
+}
+_SERIAL_STOPBITS = {
+    1: serial.STOPBITS_ONE,
+    2: serial.STOPBITS_TWO,
+    1.5: serial.STOPBITS_ONE_POINT_FIVE,
+}
+
 
 class AbstractAttenuator(abc.ABC):
     """An abstract class for laser power attenuation.
@@ -322,30 +343,12 @@ class AAAOTF_lowlevel(serial.Serial):
         stopbits=1,
         timeout=1,
     ):
-        paritydict = {
-            "N": serial.PARITY_NONE,
-            "E": serial.PARITY_EVEN,
-            "O": serial.PARITY_ODD,
-            "M": serial.PARITY_MARK,
-            "S": serial.PARITY_SPACE,
-        }
-        bytesizedict = {
-            5: serial.FIVEBITS,
-            6: serial.SIXBITS,
-            7: serial.SEVENBITS,
-            8: serial.EIGHTBITS,
-        }
-        stopbitsdict = {
-            1: serial.STOPBITS_ONE,
-            2: serial.STOPBITS_TWO,
-            1.5: serial.STOPBITS_ONE_POINT_FIVE,
-        }
         super().__init__(
             port=port,
             baudrate=baudrate,
-            bytesize=bytesizedict[bytesize],
-            parity=paritydict[parity],
-            stopbits=stopbitsdict[stopbits],
+            bytesize=_SERIAL_BYTESIZE[bytesize],
+            parity=_SERIAL_PARITY[parity],
+            stopbits=_SERIAL_STOPBITS[stopbits],
             timeout=timeout,
         )
 
@@ -648,30 +651,12 @@ class FW102C_lowlevel(serial.Serial):
         stopbits=1,
         timeout=2,
     ):
-        paritydict = {
-            "N": serial.PARITY_NONE,
-            "E": serial.PARITY_EVEN,
-            "O": serial.PARITY_ODD,
-            "M": serial.PARITY_MARK,
-            "S": serial.PARITY_SPACE,
-        }
-        bytesizedict = {
-            5: serial.FIVEBITS,
-            6: serial.SIXBITS,
-            7: serial.SEVENBITS,
-            8: serial.EIGHTBITS,
-        }
-        stopbitsdict = {
-            1: serial.STOPBITS_ONE,
-            2: serial.STOPBITS_TWO,
-            1.5: serial.STOPBITS_ONE_POINT_FIVE,
-        }
         super().__init__(
             port=port,
             baudrate=baudrate,
-            bytesize=bytesizedict[bytesize],
-            parity=paritydict[parity],
-            stopbits=stopbitsdict[stopbits],
+            bytesize=_SERIAL_BYTESIZE[bytesize],
+            parity=_SERIAL_PARITY[parity],
+            stopbits=_SERIAL_STOPBITS[stopbits],
             timeout=timeout,
         )
 

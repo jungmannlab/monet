@@ -1184,3 +1184,15 @@ class TestCalibrateAllFilterPositions(unittest.TestCase):
         pc.run_protocol = mock.Mock(return_value="ran")
         results = pc.run_protocol_all_positions()
         self.assertEqual(results, {None: "ran"})
+
+    def test_switchable_without_positions_or_default_single_pass(self):
+        # A switchable config missing both `positions` and `default_position`
+        # must not try to move the wheel to None (int(None) -> TypeError).
+        cfg = self._config("switchable")
+        cfg["secondary_attenuator"]["positions"] = []
+        cfg["secondary_attenuator"]["default_position"] = None
+        cfg["secondary_attenuator"]["init_kwargs"] = {}
+        pc = mca.CalibrationProtocol2D(cfg, self._protocol())
+        pc.run_protocol = mock.Mock(return_value="ran")
+        results = pc.run_protocol_all_positions()
+        self.assertEqual(results, {None: "ran"})

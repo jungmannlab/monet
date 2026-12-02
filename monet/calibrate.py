@@ -1258,6 +1258,11 @@ class CalibrationProtocol2D(CalibrationProtocol1D):
 
         if positions is None:
             positions = inst._secondary_positions or [inst._secondary_default]
+        # Drop unset entries so a switchable config without positions/default
+        # does not try to move the wheel to None (int(None) -> TypeError).
+        positions = [p for p in positions if p is not None]
+        if not positions:
+            return {None: self.run_protocol(**kwargs)}
         results = {}
         try:
             for pos in positions:
@@ -1266,8 +1271,17 @@ class CalibrationProtocol2D(CalibrationProtocol1D):
                 results[pos] = self.run_protocol(**kwargs)
         finally:
             # Leave the wheel (and the active calibration name) at the default.
+            # Never let a failed restore mask an exception from the run above.
             if inst._secondary_default is not None:
-                inst.set_secondary_position(inst._secondary_default)
+                try:
+                    inst.set_secondary_position(inst._secondary_default)
+                except Exception:
+                    logger.warning(
+                        "Could not restore filter wheel to its default "
+                        "position %s after calibration.",
+                        inst._secondary_default,
+                        exc_info=True,
+                    )
         return results
 
     def _prune_laser_plots(self, folder, laser_ints):

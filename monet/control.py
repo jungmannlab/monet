@@ -248,6 +248,13 @@ class IlluminationControl:
 
         Only valid in ``switchable`` mode. Moves the wheel, repoints the
         calibration name, and reloads the calibration for the new position.
+
+        The wheel physically moves before the calibration is loaded, so a
+        position that has not been calibrated yet must leave the instrument
+        *uncalibrated* — not silently reusing the previous position's
+        calibration (which would set a wrong power with the new filter in the
+        beam). We therefore fail closed: mark uncalibrated first, then load;
+        a missing/partial calibration for this position is logged, not raised.
         """
         if not self.has_secondary:
             raise ValueError("No secondary attenuator configured.")
@@ -267,7 +274,17 @@ class IlluminationControl:
                 )
             )
         self.set_secondary_position(position)
-        self._reload_calibration_context()
+        self.is_calibrated = False
+        try:
+            self._reload_calibration_context()
+        except Exception as exc:
+            logger.warning(
+                "Switched second attenuator to position %s, but no "
+                "calibration could be loaded for it (%s). The instrument is "
+                "uncalibrated at this position until it is calibrated.",
+                position,
+                exc,
+            )
 
     def _reload_calibration_context(self):
         """Reload the calibration after a filter switch (base: single cal)."""
