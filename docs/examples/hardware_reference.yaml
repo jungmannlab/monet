@@ -1,0 +1,138 @@
+# hardware_reference.yaml — a copy-paste catalogue of EVERY hardware driver
+# monet ships, with its exact init_kwargs.
+#
+# This file is NOT loaded by monet (it is not on MONET_CONFIG_PATHS); it is a
+# reference. For runnable, realistic machines see configs.yaml (sim / Voyager /
+# Deepglow). To build a config: pick one driver from each required section
+# (powermeter, attenuation, analysis) plus the optional sections you need
+# (lasers, beampath, secondary_attenuator), and drop them under a <Name>: entry
+# exactly as shown here.
+#
+# Every driver is a {classpath, init_kwargs} pair. init_kwargs below are the
+# defaults/placeholders from the setup registry (monet/setup_core.py DRIVERS) —
+# edit the values (COM ports, serials, lines) for your rig.
+#
+# SDK / extra needed (install with `pip install -e ".[hardware]"`, and for the
+# Nikon beam-path devices a running Micro-Manager + pycromanager):
+#   SDK  — needs the [hardware] extra and/or a vendor SDK/DLL on the machine
+#   ser  — plain USB serial only (pyserial, already in the base install)
+#   MM   — Micro-Manager device, configured in microscope.cfg (not here)
+#   sim  — simulated, no hardware
+
+
+# ===========================================================================
+# powermeter  (REQUIRED — exactly one)
+# ===========================================================================
+powermeter_options:
+  TestPowerMeter:            # sim
+    classpath: monet.powermeter.TestPowerMeter
+    init_kwargs: {address: find connection, bkg: 0, amp: 50, phi: 30, start: 10, step: 5, noise: 0.5}
+  ThorlabsPowerMeter:        # SDK — legacy PM100D via VISA/USBTMC
+    classpath: monet.powermeter.ThorlabsPowerMeter
+    init_kwargs: {address: find connection}   # or a VISA resource string
+  ThorlabsTLPMPowerMeter:    # SDK — PM100D2 / Optical Power Monitor (TLPM)
+    classpath: monet.powermeter.ThorlabsTLPMPowerMeter
+    init_kwargs: {address: find connection, dll_path: ""}  # folder with TLPM_64.dll if not on PATH
+
+
+# ===========================================================================
+# attenuation  (REQUIRED — exactly one; the PRIMARY attenuator)
+# ===========================================================================
+attenuation_options:
+  TestAttenuator:            # sim
+    classpath: monet.attenuation.TestAttenuator
+    init_kwargs: {bkg: 0, amp: 50, phi: 30, start: 10, step: 5}
+  KinesisAttenuator:         # SDK — Thorlabs rotation mount (half-wave plate); needs Kinesis DLLs
+    classpath: monet.attenuation.KinesisAttenuator
+    init_kwargs: {serial: "27255833"}         # serial printed on the Kinesis cube
+  AAAOTFAttenuator:          # ser — AA Opto-Electronic AOTF
+    classpath: monet.attenuation.AAAOTFAttenuator
+    init_kwargs: {port: COM10, channeldef_loc: ./aotf_channels.csv}  # CSV: wavelength -> channel, frequency
+  NIdaqmxAOAttenuator:       # SDK — NI-DAQ analog-out
+    classpath: monet.attenuation.NIdaqmxAOAttenuator
+    init_kwargs: {lines: {488: "Dev1/ao0", 561: "Dev1/ao1"}}   # wavelength -> AO line
+
+
+# ===========================================================================
+# analysis  (REQUIRED — exactly one; the attenuation-curve model)
+# ===========================================================================
+analysis_options:
+  SinusAttenuationCurveAnalyzer:    # half-wave-plate rotation (Kinesis)
+    classpath: monet.analysis.SinusAttenuationCurveAnalyzer
+    init_kwargs: {min: 0, max: 180, step: 5}
+  LinearCurveAnalyzer:              # NI-DAQ analog-out, roughly linear devices
+    classpath: monet.analysis.LinearCurveAnalyzer
+    init_kwargs: {min: 0, max: 100, step: 5}
+  PolynomAttenuationCurveAnalyzer:  # AOTF voltage/power curve
+    classpath: monet.analysis.PolynomAttenuationCurveAnalyzer
+    init_kwargs: {min: 0, max: 100, step: 5, polydegree: 10}
+  SplineAttenuationCurveAnalyzer:   # flexible smoothing spline
+    classpath: monet.analysis.SplineAttenuationCurveAnalyzer
+    init_kwargs: {min: 0, max: 100, step: 5}   # optional: smoothing: <s>
+  PointCurveAnalyzer:               # no attenuator — one constant value
+    classpath: monet.analysis.PointCurveAnalyzer
+    init_kwargs: {}
+
+
+# ===========================================================================
+# lasers  (OPTIONAL — a map of wavelength -> driver, for 2D/multi-laser rigs)
+# ===========================================================================
+lasers_options:
+  TestLaser:     {classpath: monet.laser.TestLaser,   init_kwargs: {}}                                   # sim
+  MPBVFL:        {classpath: monet.laser.MPBVFL,      init_kwargs: {port: COM7}}                          # ser
+  Toptica:       {classpath: monet.laser.Toptica,     init_kwargs: {port: COM4}}                          # ser — iBeam
+  LaserQuantum:  {classpath: monet.laser.LaserQuantum, init_kwargs: {port: COM6}}                         # ser
+  Cobolt:        {classpath: monet.laser.Cobolt,      init_kwargs: {port: COM5, serialnumber: "", baudrate: 115200}}  # SDK — keyed
+  Cobolt_OEM:    {classpath: monet.laser.Cobolt_OEM,  init_kwargs: {port: COM5, serialnumber: "", baudrate: 115200}}  # SDK — keyless OEM
+
+
+# ===========================================================================
+# beampath  (OPTIONAL — a map of object-id -> device; Micro-Manager backed)
+# The Nikon devices take no init_kwargs here: they are configured as
+# Micro-Manager config groups in microscope.cfg, not in this file.
+# ===========================================================================
+beampath_options:
+  TestShutter:     {classpath: monet.beampath.TestShutter,     init_kwargs: {}}   # sim
+  NikonShutter:    {classpath: monet.beampath.NikonShutter,    init_kwargs: {}}   # MM — Core shutter
+  NikonFilterWheel: {classpath: monet.beampath.NikonFilterWheel, init_kwargs: {}} # MM — 'Filter turret' group
+  NikonNosepiece:  {classpath: monet.beampath.NikonNosepiece,  init_kwargs: {}}   # MM — 'Nosepiece' group
+
+
+# ===========================================================================
+# secondary_attenuator  (OPTIONAL — a second, discrete attenuator alongside
+# the primary one; e.g. a Thorlabs FW102C/FW212C motorized filter wheel).
+# Plain USB serial (ser): no SDK/DLL, just the FTDI virtual-COM-port driver so
+# the OS enumerates it as a COM port. Shown LIVE (uncommented) below.
+# ===========================================================================
+secondary_attenuator_options:
+  FW102CFilterWheel:         # ser — Thorlabs FW102C/FW212C filter wheel
+    classpath: monet.attenuation.FW102CFilterWheel
+    init_kwargs: {port: COM9}        # baudrate defaults to 115200 (FW102C factory default)
+    # mode: fixed      -> monet parks the wheel at default_position and leaves it;
+    #                     the primary calibration (taken with that filter in the
+    #                     beam) applies. No per-position calibration.
+    # mode: switchable -> the position can be changed at run time (GUI Adjust tab
+    #                     / `filter N` in the CLI adjust shell); each position has
+    #                     its OWN calibration, stored under a name sub-label (e.g.
+    #                     'Voyager | ND1'). Calibrate every position with
+    #                     CalibrationProtocol2D.run_protocol_all_positions().
+    mode: switchable
+    default_position: 1
+    positions: [1, 3]                # selectable positions (switchable mode)
+    labels: {3: ND1}                 # optional name sub-label per non-default position
+
+
+# ===========================================================================
+# Putting it together — a minimal runnable config uses one option from each
+# REQUIRED section (plus index + database):
+#
+#   MyScope:
+#     database: ./power_database.xlsx        # or http://server:8000
+#     index: {name: MyScope, wavelength [nm]: 488, laser_power [mW]: 100}
+#     powermeter:   {classpath: monet.powermeter.TestPowerMeter, init_kwargs: {address: find connection}}
+#     attenuation:  {classpath: monet.attenuation.KinesisAttenuator, init_kwargs: {serial: "27255833"}}
+#     analysis:     {classpath: monet.analysis.SinusAttenuationCurveAnalyzer, init_kwargs: {min: 0, max: 180, step: 5}}
+#     # optional:
+#     lasers:       {488: {classpath: monet.laser.Toptica, init_kwargs: {port: COM4}}}
+#     secondary_attenuator: {classpath: monet.attenuation.FW102CFilterWheel, init_kwargs: {port: COM9}, mode: fixed, default_position: 1}
+# ===========================================================================
